@@ -1,5 +1,10 @@
 # `rat38` — wide exact rationals (research crate)
 
+[![CI](https://github.com/dsr2812/balanced38-rat38/actions/workflows/ci.yml/badge.svg)](https://github.com/dsr2812/balanced38-rat38/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/rat38.svg)](https://crates.io/crates/rat38)
+[![docs.rs](https://docs.rs/rat38/badge.svg)](https://docs.rs/rat38)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 `Rat38` is a reduced exact fraction `num / den` with `num` and `den` as native
 `wide_b38::WideBalanced38` integers. The denominator is strictly positive;
 zero is `0/1`; both operands are reduced by their gcd.
