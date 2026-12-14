@@ -9,7 +9,7 @@
 `wide_b38::WideBalanced38` integers. The denominator is strictly positive;
 zero is `0/1`; both operands are reduced by their gcd.
 
-**Released 0.1.0** (14 December 2026), MIT, research preview. Not the
+**Released 0.1.1** (14 December 2026), MIT, research preview (0.1.0 was the initial release; 0.1.1 is a README-badge metadata patch, no code changes). Not the
 published `balanced38` / `libb38` pair. The Lean `Rat38` lane is a model, not
 a refinement of this Rust code.
 
