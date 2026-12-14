@@ -1,0 +1,18 @@
+[package]
+name = "rat38"
+version = "0.1.0"
+edition = "2021"
+publish = true
+license = "MIT"
+description = "Wide exact rationals over native balanced base-38 integers."
+repository = "https://github.com/dsr2812/balanced38-rat38"
+documentation = "https://docs.rs/rat38"
+readme = "README.md"
+keywords = ["rational", "arbitrary-precision", "base38", "number-theory"]
+categories = ["mathematics", "algorithms"]
+
+# The rational lane builds on the native wide integers; no other dependency.
+[dependencies]
+wide_b38 = "0.2.0"
+
+[workspace]
