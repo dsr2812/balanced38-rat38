@@ -47,6 +47,58 @@ fn wide_roundtrip() {
 }
 
 #[test]
+fn extras_contract() {
+    let two_thirds = Rat38::from_i128(2, 3).unwrap();
+    assert_eq!(
+        two_thirds.checked_pow(3).unwrap(),
+        Rat38::from_i128(8, 27).unwrap()
+    );
+    assert_eq!(
+        two_thirds.checked_pow(-3).unwrap(),
+        Rat38::from_i128(27, 8).unwrap()
+    );
+    assert_eq!(
+        Rat38::zero().checked_pow(0).unwrap(),
+        Rat38::from_i128(1, 1).unwrap()
+    );
+    assert_eq!(
+        Rat38::zero().checked_pow(-2),
+        Err(RatError::DivisionByZero)
+    );
+    let neg = Rat38::from_i128(-7, 2).unwrap();
+    assert_eq!(
+        neg.checked_floor().unwrap(),
+        WideBalanced38::from_i128(-4)
+    );
+    assert_eq!(
+        neg.checked_ceil().unwrap(),
+        WideBalanced38::from_i128(-3)
+    );
+    assert_eq!(
+        neg.checked_trunc().unwrap(),
+        WideBalanced38::from_i128(-3)
+    );
+}
+
+#[test]
+fn sqrt_contract() {
+    let four_ninths = Rat38::from_i128(4, 9).unwrap();
+    assert_eq!(
+        four_ninths.checked_sqrt().unwrap(),
+        Rat38::from_i128(2, 3).unwrap()
+    );
+    assert_eq!(
+        Rat38::from_i128(1, 2).unwrap().checked_sqrt(),
+        Err(RatError::NoRationalRoot)
+    );
+    assert_eq!(
+        Rat38::from_i128(-1, 1).unwrap().checked_sqrt(),
+        Err(RatError::NoRationalRoot)
+    );
+    assert_eq!(Rat38::zero().checked_sqrt().unwrap(), Rat38::zero());
+}
+
+#[test]
 fn text_roundtrip() {
     let half: Rat38 = "+1/+2".parse().expect("parse");
     assert_eq!(half.to_string(), "+1/+2");

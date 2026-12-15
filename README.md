@@ -9,22 +9,30 @@
 `wide_b38::WideBalanced38` integers. The denominator is strictly positive;
 zero is `0/1`; both operands are reduced by their gcd.
 
-**Released 0.2.0** (15 December 2026), MIT, research preview (0.1.0 was the
-initial release; 0.1.1 was a README-badge metadata patch, no code changes).
-0.2.0 applies pre-cancelled/cross-cancelled reduction to
-`checked_add`/`sub`/`mul`/`div` and reduced common-denominator comparison to
-`checked_cmp`, over `wide_b38` 0.3.0; the public API and exactness contract
-are unchanged. Not the published `balanced38` / `libb38` pair. The Lean
-`Rat38` lane is a model, not a refinement of this Rust code.
+**Released 0.3.0** (15 December 2026), MIT, research preview (0.1.0 was the
+initial release; 0.1.1 was a README-badge metadata patch; 0.2.0 applied
+pre-cancelled/cross-cancelled reduction to the arithmetic operations). 0.3.0
+adds `checked_pow`, `checked_floor`/`checked_ceil`/`checked_trunc` and
+`checked_sqrt`, and gains the breaking `RatError::NoRationalRoot` variant
+(exhaustive matches must add the arm), over `wide_b38` 0.3.0. Not the
+published `balanced38` / `libb38` pair. The Lean `Rat38` lane is a model, not
+a refinement of this Rust code.
 
 ## Contract
 
 - `from_wides` / `from_i128`: denominator must be positive; zero is `0/1`.
 - `from_digits`: strict little-endian digit door; a non-canonical spelling
   (for example a trailing zero) is refused, not trimmed.
-- `checked_add/sub/mul/div/neg` and `checked_cmp`: exact; a zero denominator
-  and division by zero are refused; no panic and no silent wrap.
+- `checked_add/sub/mul/div/neg`, `checked_cmp`, `checked_pow`,
+  `checked_floor/ceil/trunc` and `checked_sqrt`: exact; a zero denominator
+  and division by zero are refused; non-square square roots are refused with
+  `RatError::NoRationalRoot`; no panic and no silent wrap.
 - No normal dependency except `wide_b38`; `#![forbid(unsafe_code)]`.
+
+`RatError` is an exhaustive enum (not `#[non_exhaustive]`); adding variants
+is a breaking change for exhaustive matches. `checked_pow` accepts negative
+exponents as a runtime extension beyond the Lean `Nat` power model; `0^0` is
+`1/1`, and `checked_sqrt` is exact-or-refuse (never an approximation).
 
 ## Text form and convenience
 

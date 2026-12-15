@@ -45,6 +45,9 @@ pub enum RatError {
     NegativeDenominator,
     /// Division by a zero rational was requested.
     DivisionByZero,
+    /// No rational square root exists: the value is negative, or the reduced
+    /// numerator or denominator is not a perfect square.
+    NoRationalRoot,
     /// A digit spelling was not canonical (for example, a trailing zero).
     NonCanonical,
     /// An internal gcd division was not exact; this should not occur.
@@ -59,6 +62,7 @@ impl fmt::Display for RatError {
             Self::ZeroDenominator => f.write_str("zero denominator"),
             Self::NegativeDenominator => f.write_str("negative denominator"),
             Self::DivisionByZero => f.write_str("division by zero"),
+            Self::NoRationalRoot => f.write_str("no rational root"),
             Self::NonCanonical => f.write_str("non-canonical digit spelling"),
             Self::NonExactDivision => f.write_str("non-exact gcd division"),
             Self::Arithmetic(error) => write!(f, "arithmetic error: {error}"),
@@ -84,6 +88,37 @@ fn exact_div(a: &WideBalanced38, b: &WideBalanced38) -> Result<WideBalanced38, R
         Ok(q)
     } else {
         Err(RatError::NonExactDivision)
+    }
+}
+
+/// Floor square root of a nonnegative wide integer.
+///
+/// Newton iteration starting from `38^ceil(len(n)/2)`, an upper bound on
+/// `sqrt(n)` because a `k`-digit balanced value is below `38^k`. Only
+/// existing wide arithmetic (Euclidean division, addition, comparison) is
+/// used; the caller checks exactness.
+fn isqrt_wide(n: &WideBalanced38) -> Result<WideBalanced38, RatError> {
+    if n.is_zero() {
+        return Ok(WideBalanced38::zero());
+    }
+    debug_assert!(!n.is_negative());
+    let half = (n.len() + 1) / 2;
+    let mut digits: Vec<i8> = Vec::new();
+    digits
+        .try_reserve_exact(half + 1)
+        .map_err(|_| RatError::Arithmetic(ArithmeticError::AllocationFailed))?;
+    digits.resize(half, 0);
+    digits.push(1);
+    let mut x = WideBalanced38::try_from_digits(digits)?;
+    let two = WideBalanced38::from_i128(2);
+    loop {
+        let (q, _) = n.try_div_rem_euclidean(&x)?;
+        let sum = x.try_add(&q)?;
+        let (y, _) = sum.try_div_rem_euclidean(&two)?;
+        if y.cmp_signed(&x) != Ordering::Less {
+            return Ok(x);
+        }
+        x = y;
     }
 }
 
@@ -332,6 +367,106 @@ impl Rat38 {
         let left = self.num.try_mul(&left_scale)?;
         let right = other.num.try_mul(&right_scale)?;
         Ok(left.cmp_signed(&right))
+    }
+
+    /// Exact integer power.
+    ///
+    /// `0^0` is `1/1`. A negative exponent takes the reciprocal first, so
+    /// zero to a negative power is refused with
+    /// [`RatError::DivisionByZero`]. Positive exponents use binary
+    /// exponentiation over [`checked_mul`](Self::checked_mul); negative
+    /// exponents are a runtime extension beyond the Lean `Nat` power model.
+    pub fn checked_pow(&self, exponent: i32) -> Result<Self, RatError> {
+        let mut result = Self {
+            num: one(),
+            den: one(),
+        };
+        if exponent == 0 {
+            return Ok(result);
+        }
+        let (mut factor, mut remaining) = if exponent < 0 {
+            if self.is_zero() {
+                return Err(RatError::DivisionByZero);
+            }
+            (self.checked_recip()?, exponent.unsigned_abs())
+        } else {
+            (self.clone(), exponent as u32)
+        };
+        while remaining != 0 {
+            if (remaining & 1) == 1 {
+                result = result.checked_mul(&factor)?;
+            }
+            remaining >>= 1;
+            if remaining != 0 {
+                factor = factor.checked_mul(&factor)?;
+            }
+        }
+        Ok(result)
+    }
+
+    /// Exact rational square root.
+    ///
+    /// Returns the nonnegative root `r` with `r * r == self` when one
+    /// exists; zero maps to zero. A negative value, or a reduced numerator
+    /// or denominator that is not a perfect square, is refused with
+    /// [`RatError::NoRationalRoot`]. Wide limit/allocation failures propagate
+    /// as [`RatError::Arithmetic`]. This is exact-or-refuse, never an
+    /// approximation.
+    pub fn checked_sqrt(&self) -> Result<Self, RatError> {
+        if self.is_negative() {
+            return Err(RatError::NoRationalRoot);
+        }
+        if self.is_zero() {
+            return Ok(Self::zero());
+        }
+        let num_root = isqrt_wide(&self.num)?;
+        if num_root.try_mul(&num_root)? != self.num {
+            return Err(RatError::NoRationalRoot);
+        }
+        let den_root = isqrt_wide(&self.den)?;
+        if den_root.try_mul(&den_root)? != self.den {
+            return Err(RatError::NoRationalRoot);
+        }
+        Ok(Self {
+            num: num_root,
+            den: den_root,
+        })
+    }
+
+    /// Floor as a canonical wide integer (`num = den·q + r`,
+    /// `0 <= r < den`).
+    ///
+    /// Total on the rationals; the only possible error is a wide
+    /// limit/allocation failure. Zero is the Void.
+    pub fn checked_floor(&self) -> Result<WideBalanced38, RatError> {
+        let (q, _) = self.num.try_div_rem_euclidean(&self.den)?;
+        Ok(q)
+    }
+
+    /// Ceiling as a canonical wide integer.
+    ///
+    /// Total on the rationals; the only possible error is a wide
+    /// limit/allocation failure. Zero is the Void.
+    pub fn checked_ceil(&self) -> Result<WideBalanced38, RatError> {
+        let (q, r) = self.num.try_div_rem_euclidean(&self.den)?;
+        if r.is_zero() {
+            Ok(q)
+        } else {
+            Ok(q.try_add(&one())?)
+        }
+    }
+
+    /// Truncation towards zero as a canonical wide integer.
+    ///
+    /// Total on the rationals; the only possible error is a wide
+    /// limit/allocation failure. Zero is the Void.
+    pub fn checked_trunc(&self) -> Result<WideBalanced38, RatError> {
+        let (q, r) = self.num.try_div_rem_euclidean(&self.den)?;
+        if r.is_zero() || !self.num.is_negative() {
+            Ok(q)
+        } else {
+            Ok(q.try_add(&one())?)
+        }
     }
 }
 
@@ -678,6 +813,183 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn checked_pow_matches_repeated_and_edges() {
+        let one = r(1, 1);
+        let zero = Rat38::zero();
+        assert_eq!(zero.checked_pow(0).unwrap(), one);
+        assert_eq!(zero.checked_pow(3).unwrap(), zero);
+        assert_eq!(zero.checked_pow(-1), Err(RatError::DivisionByZero));
+        for n in -4..=4i128 {
+            for d in 1..=4i128 {
+                let a = r(n, d);
+                for exp in -5..=5i32 {
+                    if n == 0 && exp < 0 {
+                        assert_eq!(a.checked_pow(exp), Err(RatError::DivisionByZero));
+                        continue;
+                    }
+                    let got = a.checked_pow(exp).unwrap();
+                    let mut want = one.clone();
+                    if exp >= 0 {
+                        for _ in 0..exp {
+                            want = want.checked_mul(&a).unwrap();
+                        }
+                    } else {
+                        let recip = a.checked_recip().unwrap();
+                        for _ in 0..exp.unsigned_abs() {
+                            want = want.checked_mul(&recip).unwrap();
+                        }
+                    }
+                    assert_eq!(got, want, "n={n} d={d} exp={exp}");
+                    if !got.is_zero() {
+                        assert_eq!(
+                            got.num().try_gcd(got.den()).unwrap(),
+                            WideBalanced38::from_i128(1),
+                            "reduced n={n} d={d} exp={exp}"
+                        );
+                    }
+                }
+            }
+        }
+        // i32::MIN must not be negated directly; ±1 and zero stay fast/exact.
+        assert_eq!(one.checked_pow(i32::MIN).unwrap(), one);
+        assert_eq!(r(-1, 1).checked_pow(i32::MIN).unwrap(), one);
+        assert_eq!(
+            zero.checked_pow(i32::MIN),
+            Err(RatError::DivisionByZero)
+        );
+        // Wide base above i128.
+        let big = r(38, 1).checked_pow(20).unwrap();
+        assert_eq!(big.checked_pow(1).unwrap(), big);
+        assert_eq!(big.checked_recip().unwrap().checked_pow(-1).unwrap(), big);
+        // Width refusal is propagated as Arithmetic, before any buffer.
+        let too_wide = Rat38::from_wides(
+            pow38(3000),
+            WideBalanced38::from_i128(1),
+        )
+        .unwrap();
+        assert!(matches!(
+            too_wide.checked_pow(4),
+            Err(RatError::Arithmetic(ArithmeticError::OperandTooLong { .. }))
+        ));
+    }
+
+    #[test]
+    fn floor_ceil_trunc_cases() {
+        for n in -40..=40i128 {
+            for d in 1..=12i128 {
+                let a = r(n, d);
+                let q = n.div_euclid(d);
+                let rem = n.rem_euclid(d);
+                let floor = q;
+                let ceil = if rem == 0 { q } else { q + 1 };
+                let trunc = if n < 0 && rem != 0 { q + 1 } else { q };
+                assert_eq!(
+                    a.checked_floor().unwrap(),
+                    WideBalanced38::from_i128(floor),
+                    "floor {n}/{d}"
+                );
+                assert_eq!(
+                    a.checked_ceil().unwrap(),
+                    WideBalanced38::from_i128(ceil),
+                    "ceil {n}/{d}"
+                );
+                assert_eq!(
+                    a.checked_trunc().unwrap(),
+                    WideBalanced38::from_i128(trunc),
+                    "trunc {n}/{d}"
+                );
+            }
+        }
+        let z = Rat38::zero();
+        assert!(z.checked_floor().unwrap().is_zero());
+        assert!(z.checked_ceil().unwrap().is_zero());
+        assert!(z.checked_trunc().unwrap().is_zero());
+        // Wide value above i128: (38^30 + 1) / 38^29 = 38 + 1/38^29.
+        let num = pow38(30).try_add(&WideBalanced38::from_i128(1)).unwrap();
+        let den = pow38(29);
+        let wide = Rat38::from_wides(num, den).unwrap();
+        assert_eq!(
+            wide.checked_floor().unwrap(),
+            WideBalanced38::from_i128(38)
+        );
+        assert_eq!(
+            wide.checked_ceil().unwrap(),
+            WideBalanced38::from_i128(39)
+        );
+        assert_eq!(
+            wide.checked_trunc().unwrap(),
+            WideBalanced38::from_i128(38)
+        );
+        let neg = Rat38::from_wides(
+            wide.num().try_neg().unwrap(),
+            wide.den().clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            neg.checked_floor().unwrap(),
+            WideBalanced38::from_i128(-39)
+        );
+        assert_eq!(
+            neg.checked_ceil().unwrap(),
+            WideBalanced38::from_i128(-38)
+        );
+        assert_eq!(
+            neg.checked_trunc().unwrap(),
+            WideBalanced38::from_i128(-38)
+        );
+    }
+
+    #[test]
+    fn checked_sqrt_exact_and_refusals() {
+        let one = r(1, 1);
+        for n in -12..=12i128 {
+            for d in 1..=8i128 {
+                let s = r(n, d);
+                let sq = s.checked_mul(&s).unwrap();
+                let root = sq.checked_sqrt().unwrap();
+                let expected = r(n.abs(), d);
+                assert_eq!(root, expected, "sqrt of ({n}/{d})^2");
+                assert_eq!(root.checked_mul(&root).unwrap(), sq);
+            }
+        }
+        assert_eq!(Rat38::zero().checked_sqrt().unwrap(), Rat38::zero());
+        assert_eq!(one.checked_sqrt().unwrap(), one);
+        assert_eq!(r(4, 9).checked_sqrt().unwrap(), r(2, 3));
+        assert_eq!(r(9, 4).checked_sqrt().unwrap(), r(3, 2));
+        for bad in [
+            r(-1, 1),
+            r(-4, 9),
+            r(2, 1),
+            r(3, 4),
+            r(4, 3),
+            r(1, 2),
+            r(9, 10),
+        ] {
+            assert_eq!(bad.checked_sqrt(), Err(RatError::NoRationalRoot), "{bad}");
+        }
+        // Wide > i128 exact square, near-square and negative.
+        let base = r(38, 1).checked_pow(25).unwrap();
+        let sq = base.checked_mul(&base).unwrap();
+        assert_eq!(sq.checked_sqrt().unwrap(), base);
+        let near = sq.checked_add(&one).unwrap();
+        assert_eq!(near.checked_sqrt(), Err(RatError::NoRationalRoot));
+        let neg = sq.checked_neg().unwrap();
+        assert_eq!(neg.checked_sqrt(), Err(RatError::NoRationalRoot));
+        // Width refusal propagates as Arithmetic, not NoRationalRoot; the
+        // unit-numerator shortcut admits a denominator longer than the
+        // division policy, and isqrt refuses at its first division.
+        let huge_den = Rat38::from_wides(
+            WideBalanced38::from_i128(1),
+            pow38(4096),
+        )
+        .unwrap();
+        assert!(matches!(
+            huge_den.checked_sqrt(),
+            Err(RatError::Arithmetic(ArithmeticError::OperandTooLong { .. }))
+        ));
     }
 
     #[test]

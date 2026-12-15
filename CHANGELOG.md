@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 — 15 December 2026
+
+- **Breaking:** `RatError` gains the named variant `NoRationalRoot` (returned
+  by `checked_sqrt` for negative or non-square values); exhaustive matches
+  must add the arm. The enum is not `#[non_exhaustive]`.
+- New `checked_pow(exponent: i32)`: exact binary exponentiation; `0^0 = 1/1`;
+  a negative exponent takes the reciprocal first (zero to a negative power is
+  refused with `DivisionByZero`) and is a runtime extension beyond the Lean
+  `Nat` power model.
+- New `checked_floor`, `checked_ceil`, `checked_trunc` returning
+  `Result<WideBalanced38, RatError>` (Euclidean quotient; total on the
+  rationals apart from wide limits/allocation).
+- New `checked_sqrt`: exact nonnegative rational square root; zero maps to
+  zero; negative or non-square values are refused with `NoRationalRoot`; no
+  approximation.
+- Built on `wide_b38` 0.3.0; no new dependency; existing operations and
+  refusals are unchanged. 26 unit + 6 integration + 1 doctest (33 tests).
+
 ## 0.2.0 — 15 December 2026
 
 - Pre-cancelled `checked_add` / `checked_sub`: remove the denominator gcd
