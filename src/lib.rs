@@ -78,16 +78,6 @@ fn one() -> WideBalanced38 {
     WideBalanced38::from_i128(1)
 }
 
-fn gcd(mut a: WideBalanced38, mut b: WideBalanced38) -> Result<WideBalanced38, RatError> {
-    a = a.try_abs()?;
-    while !b.is_zero() {
-        let r = a.try_rem_euclidean(&b)?;
-        a = b;
-        b = r;
-    }
-    Ok(a)
-}
-
 fn exact_div(a: &WideBalanced38, b: &WideBalanced38) -> Result<WideBalanced38, RatError> {
     let (q, r) = a.try_div_rem_euclidean(b)?;
     if r.is_zero() {
@@ -118,7 +108,14 @@ impl Rat38 {
         if den.is_negative() {
             return Err(RatError::NegativeDenominator);
         }
-        let g = gcd(num.try_abs()?, den.clone())?;
+        if num.is_zero() {
+            return Ok(Self::zero());
+        }
+        let ad = num.as_digits();
+        if ad.len() == 1 && (ad[0] == 1 || ad[0] == -1) {
+            return Ok(Self { num, den });
+        }
+        let g = num.try_gcd(&den)?;
         let num = exact_div(&num, &g)?;
         let den = exact_div(&den, &g)?;
         Ok(Self { num, den })
@@ -247,47 +244,93 @@ impl Rat38 {
 
     /// Exact addition.
     pub fn checked_add(&self, other: &Self) -> Result<Self, RatError> {
-        let left = self.num.try_mul(&other.den)?;
-        let right = other.num.try_mul(&self.den)?;
-        let num = left.try_add(&right)?;
-        let den = self.den.try_mul(&other.den)?;
-        Self::from_wides(num, den)
+        self.checked_add_signed(other, false)
     }
 
     /// Exact subtraction.
     pub fn checked_sub(&self, other: &Self) -> Result<Self, RatError> {
-        let left = self.num.try_mul(&other.den)?;
-        let right = other.num.try_mul(&self.den)?;
-        let num = left.try_sub(&right)?;
-        let den = self.den.try_mul(&other.den)?;
-        Self::from_wides(num, den)
+        self.checked_add_signed(other, true)
     }
 
-    /// Exact multiplication.
+    /// Pre-cancelled exact addition/subtraction:
+    /// `g = gcd(d1, d2)`, `a = d1/g`, `b = d2/g`,
+    /// `num = n1*b +/- n2*a`, `g2 = gcd(num, g)`, `num /= g2`,
+    /// `den = a*b*(g/g2)`. The final gcd divides `g`, so no full
+    /// numerator/denominator gcd is needed.
+    fn checked_add_signed(&self, other: &Self, subtract: bool) -> Result<Self, RatError> {
+        let g = self.den.try_gcd(&other.den)?;
+        let a = exact_div(&self.den, &g)?;
+        let b = exact_div(&other.den, &g)?;
+        let left = self.num.try_mul(&b)?;
+        let right = other.num.try_mul(&a)?;
+        let num = if subtract {
+            left.try_sub(&right)?
+        } else {
+            left.try_add(&right)?
+        };
+        if num.is_zero() {
+            return Ok(Self::zero());
+        }
+        let g2 = num.try_gcd(&g)?;
+        let g_red = exact_div(&g, &g2)?;
+        let num = exact_div(&num, &g2)?;
+        let den = a.try_mul(&b)?.try_mul(&g_red)?;
+        Ok(Self { num, den })
+    }
+
+    /// Exact multiplication, pre-cancelled:
+    /// `g1 = gcd(a, d)`, `g2 = gcd(b, c)`,
+    /// `num = (a/g1)·(c/g2)`, `den = (b/g2)·(d/g1)`.
     pub fn checked_mul(&self, other: &Self) -> Result<Self, RatError> {
-        let num = self.num.try_mul(&other.num)?;
-        let den = self.den.try_mul(&other.den)?;
-        Self::from_wides(num, den)
+        if self.num.is_zero() || other.num.is_zero() {
+            return Ok(Self::zero());
+        }
+        let g1 = self.num.try_gcd(&other.den)?;
+        let g2 = self.den.try_gcd(&other.num)?;
+        let a = exact_div(&self.num, &g1)?;
+        let b = exact_div(&self.den, &g2)?;
+        let c = exact_div(&other.num, &g2)?;
+        let d = exact_div(&other.den, &g1)?;
+        let num = a.try_mul(&c)?;
+        let den = b.try_mul(&d)?;
+        Ok(Self { num, den })
     }
 
-    /// Exact division; a zero divisor is refused.
+    /// Exact division, pre-cancelled; a zero divisor is refused.
     pub fn checked_div(&self, other: &Self) -> Result<Self, RatError> {
         if other.is_zero() {
             return Err(RatError::DivisionByZero);
         }
-        let mut num = self.num.try_mul(&other.den)?;
-        let mut den = self.den.try_mul(&other.num)?;
+        if self.num.is_zero() {
+            return Ok(Self::zero());
+        }
+        // (a/b) / (c/d) = (a/g1)·(d/g2) / ((b/g2)·(c/g1)).
+        let g1 = self.num.try_gcd(&other.num)?;
+        let g2 = self.den.try_gcd(&other.den)?;
+        let a = exact_div(&self.num, &g1)?;
+        let b = exact_div(&self.den, &g2)?;
+        let c = exact_div(&other.num, &g1)?;
+        let d = exact_div(&other.den, &g2)?;
+        let mut num = a.try_mul(&d)?;
+        let mut den = b.try_mul(&c)?;
         if den.is_negative() {
             num = num.try_neg()?;
             den = den.try_neg()?;
         }
-        Self::from_wides(num, den)
+        Ok(Self { num, den })
     }
 
-    /// Exact comparison by cross-multiplication.
+    /// Exact comparison using the reduced common denominator factor:
+    /// compare `a·(d/g)` with `c·(b/g)` where `g = gcd(b, d)`.
     pub fn checked_cmp(&self, other: &Self) -> Result<Ordering, RatError> {
-        let left = self.num.try_mul(&other.den)?;
-        let right = other.num.try_mul(&self.den)?;
+        if self.den == other.den {
+            return Ok(self.num.cmp_signed(&other.num));
+        }
+        let g = self.den.try_gcd(&other.den)?;
+        let left_scale = exact_div(&other.den, &g)?;
+        let right_scale = exact_div(&self.den, &g)?;
+        let left = self.num.try_mul(&left_scale)?;
+        let right = other.num.try_mul(&right_scale)?;
         Ok(left.cmp_signed(&right))
     }
 }
@@ -532,6 +575,109 @@ mod tests {
     fn text_reduces_to_canonical() {
         assert_eq!("+2/+4".parse::<Rat38>().unwrap(), r(1, 2));
         assert_eq!("0/+2".parse::<Rat38>().unwrap(), Rat38::zero());
+    }
+
+    #[test]
+    fn checked_add_sub_match_naive_reduction() {
+        let one = WideBalanced38::from_i128(1);
+        for n1 in -5..=5i128 {
+            for d1 in 1..=10i128 {
+                for n2 in -5..=5i128 {
+                    for d2 in 1..=10i128 {
+                        let a = Rat38::from_i128(n1, d1).unwrap();
+                        let b = Rat38::from_i128(n2, d2).unwrap();
+                        for subtract in [false, true] {
+                            let got = if subtract {
+                                a.checked_sub(&b).unwrap()
+                            } else {
+                                a.checked_add(&b).unwrap()
+                            };
+                            let left = a.num().try_mul(b.den()).unwrap();
+                            let right = b.num().try_mul(a.den()).unwrap();
+                            let num = if subtract {
+                                left.try_sub(&right).unwrap()
+                            } else {
+                                left.try_add(&right).unwrap()
+                            };
+                            let den = a.den().try_mul(b.den()).unwrap();
+                            let want = Rat38::from_wides(num, den).unwrap();
+                            assert_eq!(
+                                got, want,
+                                "n1={n1} d1={d1} n2={n2} d2={d2} sub={subtract}"
+                            );
+                            if got.is_zero() {
+                                assert_eq!(got.to_string(), "0/+1");
+                            } else {
+                                assert_eq!(
+                                    got.num().try_gcd(got.den()).unwrap(),
+                                    one,
+                                    "reduced n1={n1} d1={d1} n2={n2} d2={d2} sub={subtract}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn checked_mul_div_cmp_match_naive() {
+        let one = WideBalanced38::from_i128(1);
+        for n1 in -5..=5i128 {
+            for d1 in 1..=10i128 {
+                for n2 in -5..=5i128 {
+                    for d2 in 1..=10i128 {
+                        let a = Rat38::from_i128(n1, d1).unwrap();
+                        let b = Rat38::from_i128(n2, d2).unwrap();
+
+                        let got_mul = a.checked_mul(&b).unwrap();
+                        let naive_num = a.num().try_mul(b.num()).unwrap();
+                        let naive_den = a.den().try_mul(b.den()).unwrap();
+                        let want_mul = Rat38::from_wides(naive_num, naive_den).unwrap();
+                        assert_eq!(got_mul, want_mul, "mul n1={n1} d1={d1} n2={n2} d2={d2}");
+                        if got_mul.is_zero() {
+                            assert_eq!(got_mul.to_string(), "0/+1");
+                        } else {
+                            assert_eq!(
+                                got_mul.num().try_gcd(got_mul.den()).unwrap(),
+                                one,
+                                "mul reduced n1={n1} d1={d1} n2={n2} d2={d2}"
+                            );
+                        }
+
+                        if b.is_zero() {
+                            assert_eq!(a.checked_div(&b), Err(RatError::DivisionByZero));
+                        } else {
+                            let got_div = a.checked_div(&b).unwrap();
+                            let mut nd = a.num().try_mul(b.den()).unwrap();
+                            let mut dd = a.den().try_mul(b.num()).unwrap();
+                            if dd.is_negative() {
+                                nd = nd.try_neg().unwrap();
+                                dd = dd.try_neg().unwrap();
+                            }
+                            let want_div = Rat38::from_wides(nd, dd).unwrap();
+                            assert_eq!(got_div, want_div, "div n1={n1} d1={d1} n2={n2} d2={d2}");
+                            if got_div.is_zero() {
+                                assert_eq!(got_div.to_string(), "0/+1");
+                            } else {
+                                assert_eq!(
+                                    got_div.num().try_gcd(got_div.den()).unwrap(),
+                                    one,
+                                    "div reduced n1={n1} d1={d1} n2={n2} d2={d2}"
+                                );
+                            }
+                        }
+
+                        let got_cmp = a.checked_cmp(&b).unwrap();
+                        let left = a.num().try_mul(b.den()).unwrap();
+                        let right = b.num().try_mul(a.den()).unwrap();
+                        let want_cmp = left.cmp_signed(&right);
+                        assert_eq!(got_cmp, want_cmp, "cmp n1={n1} d1={d1} n2={n2} d2={d2}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

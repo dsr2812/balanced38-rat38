@@ -1,6 +1,6 @@
 [package]
 name = "rat38"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 publish = true
 license = "MIT"
@@ -13,6 +13,6 @@ categories = ["mathematics", "algorithms"]
 
 # The rational lane builds on the native wide integers; no other dependency.
 [dependencies]
-wide_b38 = "0.2.0"
+wide_b38 = "0.3.0"
 
 [workspace]

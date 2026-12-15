@@ -4,13 +4,13 @@ version = 4
 
 [[package]]
 name = "rat38"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "wide_b38",
 ]
 
 [[package]]
 name = "wide_b38"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ce8954fb98bf4caf33c1c9184db302b35ea59d52eb6dbe5f12a3b056b274652"
+checksum = "21219e5734cf04de1d9a4c2231820b4d2fda5b755fd89ac9ba0bcc713e70ae61"

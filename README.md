@@ -9,9 +9,13 @@
 `wide_b38::WideBalanced38` integers. The denominator is strictly positive;
 zero is `0/1`; both operands are reduced by their gcd.
 
-**Released 0.1.1** (14 December 2026), MIT, research preview (0.1.0 was the initial release; 0.1.1 is a README-badge metadata patch, no code changes). Not the
-published `balanced38` / `libb38` pair. The Lean `Rat38` lane is a model, not
-a refinement of this Rust code.
+**Released 0.2.0** (15 December 2026), MIT, research preview (0.1.0 was the
+initial release; 0.1.1 was a README-badge metadata patch, no code changes).
+0.2.0 applies pre-cancelled/cross-cancelled reduction to
+`checked_add`/`sub`/`mul`/`div` and reduced common-denominator comparison to
+`checked_cmp`, over `wide_b38` 0.3.0; the public API and exactness contract
+are unchanged. Not the published `balanced38` / `libb38` pair. The Lean
+`Rat38` lane is a model, not a refinement of this Rust code.
 
 ## Contract
 
